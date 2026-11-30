@@ -1,0 +1,1654 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mô phỏng 3D Tủ lạnh Thông minh — Hệ thống Quét Mã vạch & OCR (A/B/C)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Three.js r128 & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          colors: {
+            navy: '#1E3446',
+            tealSage: '#4F8A8B',
+            iceBg: '#F2F6F9',
+            statusGreen: '#2E8B57',
+            statusAmber: '#D98A29',
+            statusRed: '#D1495B',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #F2F6F9;
+      color: #1E3446;
+    }
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+    canvas#three-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+    }
+    .pulse-dot {
+      animation: pulseDot 1.8s infinite;
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.25); }
+    }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden select-none">
+
+  <!-- ==================== TOP COMPACT HEADER BAR ==================== -->
+  <header class="bg-white/95 backdrop-blur border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 z-30 shadow-sm shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#1E3446] to-[#4F8A8B] text-white flex items-center justify-center shadow-sm">
+        <i class="fa-solid fa-snowflake text-base"></i>
+      </div>
+      <div>
+        <h1 class="text-sm md:text-base font-extrabold tracking-tight text-[#1E3446] leading-tight">
+          MÔ PHỎNG 3D TỦ LẠNH THÔNG MINH — HỆ THỐNG QUÉT MÃ VẠCH &amp; OCR (A/B/C)
+        </h1>
+        <p class="text-[11px] text-slate-500 font-medium hidden sm:block">
+          Kiến trúc GTN_ABC: Scanner (A) → FastAPI + SQLite + Telegram (B) → Kho Web (C)
+        </p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 flex-wrap">
+      <button id="btn-toggle-door" class="px-3 py-1.5 rounded-lg bg-[#1E3446] hover:bg-[#2a475f] text-white text-xs font-semibold flex items-center gap-1.5 transition shadow-sm cursor-pointer">
+        <i class="fa-solid fa-door-open"></i>
+        <span id="door-btn-label">Mở cửa tủ</span>
+      </button>
+      <button id="btn-reset-cam" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-[#1E3446] border border-slate-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer">
+        <i class="fa-solid fa-rotate"></i>
+        <span>Xoay góc nhìn chuẩn</span>
+      </button>
+      <div id="live-status-badge" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#2E8B57] text-xs font-semibold flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-[#2E8B57] pulse-dot"></span>
+        <span id="live-status-text">Hệ thống sẵn sàng</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN SPLIT VIEWPORT ==================== -->
+  <main class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+
+    <!-- LEFT/CENTER (~62%): INTERACTIVE 3D THREE.JS CANVAS -->
+    <section id="canvas-wrapper" class="relative flex-1 lg:w-[62%] h-[45vh] lg:h-full bg-gradient-to-b from-[#EAF1F6] to-[#F2F6F9] overflow-hidden">
+      <canvas id="three-canvas"></canvas>
+
+      <!-- Top-left 3D Hint & Legend -->
+      <div class="absolute top-3 left-3 flex flex-col gap-2 pointer-events-none z-10">
+        <div class="bg-white/85 backdrop-blur-md border border-slate-200/80 rounded-xl px-3 py-2 shadow-sm text-[11px] text-slate-600">
+          <div class="font-bold text-[#1E3446] mb-1 flex items-center gap-1.5">
+            <i class="fa-solid fa-cube text-[#4F8A8B]"></i> Điều khiển 3D
+          </div>
+          <div>• Kéo chuột trái: Xoay • Cuộn: Phóng to/nhỏ • Nhấn sản phẩm: Xem chi tiết</div>
+        </div>
+        <div class="bg-white/85 backdrop-blur-md border border-slate-200/80 rounded-xl px-3 py-1.5 shadow-sm flex items-center gap-3 text-[11px] font-semibold">
+          <span class="flex items-center gap-1.5 text-[#2E8B57]"><span class="w-2.5 h-2.5 rounded-full bg-[#2E8B57]"></span> Còn hạn</span>
+          <span class="flex items-center gap-1.5 text-[#D98A29]"><span class="w-2.5 h-2.5 rounded-full bg-[#D98A29]"></span> Sắp hết hạn</span>
+          <span class="flex items-center gap-1.5 text-[#D1495B]"><span class="w-2.5 h-2.5 rounded-full bg-[#D1495B]"></span> Đã hết hạn</span>
+        </div>
+      </div>
+
+      <!-- Scanning Pipeline Banner Overlay (visible during 3D scan animation) -->
+      <div id="scan-stage-banner" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 bg-[#1E3446]/95 text-white backdrop-blur-md px-4 py-2.5 rounded-xl shadow-lg border border-white/15 flex items-center gap-3 z-20 text-xs font-semibold">
+        <span id="scan-stage-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 pulse-dot"></span>
+        <span id="scan-stage-text">Đang quét mã vạch...</span>
+      </div>
+
+      <!-- Floating HUD Card when clicking a 3D Food Item -->
+      <div id="hud-item-card" class="hidden absolute bottom-4 right-4 w-72 bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl p-4 z-20">
+        <div class="flex items-start justify-between gap-2 mb-2">
+          <div>
+            <span id="hud-status-badge" class="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide mb-1"></span>
+            <h3 id="hud-item-name" class="text-sm font-bold text-[#1E3446] leading-snug"></h3>
+          </div>
+          <button id="hud-close-btn" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+        <div class="space-y-1.5 text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 border border-slate-100 mb-3">
+          <div class="flex justify-between"><span class="text-slate-400">Mã vạch:</span><span id="hud-barcode" class="font-mono font-semibold text-[#1E3446]"></span></div>
+          <div class="flex justify-between"><span class="text-slate-400">NSX:</span><span id="hud-nsx" class="font-medium"></span></div>
+          <div class="flex justify-between"><span class="text-slate-400">HSD:</span><span id="hud-hsd" class="font-bold text-[#1E3446]"></span></div>
+          <div class="flex justify-between"><span class="text-slate-400">Thời gian còn lại:</span><span id="hud-days" class="font-bold"></span></div>
+        </div>
+        <button id="hud-delete-btn" class="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-[#D1495B] border border-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer">
+          <i class="fa-solid fa-trash-can"></i> Lấy ra / Xóa khỏi tủ
+        </button>
+      </div>
+    </section>
+
+    <!-- RIGHT (~38%, min 390px): TABBED CONTROL & TELEMETRY PANEL -->
+    <aside class="w-full lg:w-[38%] lg:min-w-[400px] h-[55vh] lg:h-full bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col z-20 shadow-lg">
+
+      <!-- 3-Tab Navigation -->
+      <nav class="grid grid-cols-3 border-b border-slate-200 bg-slate-50/80 p-1.5 gap-1 shrink-0">
+        <button data-tab="tab-scanner" class="tab-btn active px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer bg-[#1E3446] text-white shadow-sm">
+          <i class="fa-solid fa-barcode"></i> 1. Máy quét (A)
+        </button>
+        <button data-tab="tab-inventory" class="tab-btn px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer text-slate-600 hover:bg-slate-200/70">
+          <i class="fa-solid fa-boxes-stacked"></i> 2. Kho Web (C)
+        </button>
+        <button data-tab="tab-server" class="tab-btn px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer text-slate-600 hover:bg-slate-200/70">
+          <i class="fa-solid fa-server"></i> 3. Server &amp; Bot (B)
+        </button>
+      </nav>
+
+      <!-- TAB CONTENT CONTAINER -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-4">
+
+        <!-- ==================== TAB 1: MÁY QUÉT (PHẦN A) ==================== -->
+        <div id="tab-scanner" class="tab-panel space-y-3.5">
+          <!-- Simulated Live Camera Viewfinder -->
+          <div class="rounded-2xl overflow-hidden border border-slate-200 bg-[#0F172A] shadow-inner relative">
+            <div class="px-3 py-1.5 bg-slate-900/90 border-b border-slate-700/80 flex items-center justify-between text-[11px] text-slate-300 font-mono">
+              <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-red-500 pulse-dot"></span> CAM_01 • expiry_scanner.py</span>
+              <span id="cam-ttl-label" class="text-teal-300">TTL sản phẩm: --</span>
+            </div>
+            <canvas id="scanner-viewfinder" width="480" height="210" class="w-full h-[175px] block bg-slate-950"></canvas>
+            <!-- Live Status Bar mimicking expiry_scanner.py -->
+            <div id="scanner-status-bar" class="px-3 py-1.5 bg-slate-900 text-[11px] font-mono text-emerald-300 border-t border-slate-800 truncate">
+              OCR: Sẵn sàng | Độ nét (Net): 78 | Tự động: TẮT | TTL: 120s
+            </div>
+          </div>
+
+          <!-- Sharpness Slider & Keyboard Controls -->
+          <div class="bg-[#F2F6F9] rounded-xl p-3 border border-slate-200/80 space-y-2.5">
+            <div class="flex items-center justify-between text-xs">
+              <label for="sharpness-slider" class="font-bold text-[#1E3446] flex items-center gap-1.5">
+                <i class="fa-solid fa-eye text-[#4F8A8B]"></i> Độ nét camera / Ánh sáng (SHARP_MIN = 40)
+              </label>
+              <span id="sharpness-val" class="font-mono font-bold px-2 py-0.5 rounded bg-emerald-100 text-[#2E8B57]">78</span>
+            </div>
+            <input id="sharpness-slider" type="range" min="10" max="100" value="78" class="w-full accent-[#4F8A8B] cursor-pointer" />
+            <div id="sharpness-warn" class="hidden text-[11px] font-semibold text-[#D1495B] bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+              <i class="fa-solid fa-triangle-exclamation"></i> Ảnh mờ (Net &lt; 40) — không đủ độ nét để OCR!
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button id="btn-key-s" class="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer">
+                <i class="fa-solid fa-bolt"></i> Đọc ngay (Phím S)
+              </button>
+              <button id="btn-key-a" class="py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-[#1E3446] border border-slate-300 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer">
+                <i class="fa-solid fa-robot"></i> <span id="auto-ocr-label">OCR Tự động (Phím A): TẮT</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Step-by-Step Action Buttons -->
+          <div class="space-y-2">
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btn-step1-barcode" class="py-2.5 px-3 rounded-xl bg-[#4F8A8B] hover:bg-[#3f7273] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer">
+                <i class="fa-solid fa-barcode"></i> Bước 1: Quét mã vạch
+              </button>
+              <button id="btn-step2-ocr" class="py-2.5 px-3 rounded-xl bg-[#1E3446] hover:bg-[#2a475f] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">
+                <i class="fa-solid fa-calendar-check"></i> Bước 2: Đọc OCR &amp; Nhập tủ
+              </button>
+            </div>
+            <button id="btn-auto-pipeline" class="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#1E3446] to-[#4F8A8B] hover:opacity-95 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-md transition cursor-pointer">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> Quét tự động toàn quy trình (Mã vạch → OCR → Nhập tủ 3D)
+            </button>
+          </div>
+
+          <!-- Sample Product Tray -->
+          <div>
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                Khay sản phẩm mẫu để đưa vào máy quét
+              </h3>
+              <span class="text-[11px] text-slate-400">Chọn 1 mẫu</span>
+            </div>
+            <div id="sample-tray" class="grid grid-cols-2 gap-2">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 2: KHO WEB (PHẦN C) ==================== -->
+        <div id="tab-inventory" class="tab-panel hidden space-y-3.5">
+          <!-- Hero Alert Banner -->
+          <div id="hero-alert-banner" class="rounded-2xl p-3.5 bg-gradient-to-r from-amber-50 to-rose-50 border border-amber-200/80 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-white shadow-sm flex items-center justify-center text-[#D98A29] shrink-0">
+                <i class="fa-solid fa-bell text-base"></i>
+              </div>
+              <div>
+                <h3 id="hero-alert-title" class="text-sm font-extrabold text-[#1E3446]">0 lô thực phẩm cần chú ý</h3>
+                <p id="hero-alert-sub" class="text-[11px] text-slate-600">Kiểm tra hạn dùng để ưu tiên sử dụng.</p>
+              </div>
+            </div>
+            <button id="btn-open-manual-modal" class="px-2.5 py-1.5 rounded-lg bg-[#1E3446] hover:bg-[#2a475f] text-white text-[11px] font-bold shrink-0 cursor-pointer transition">
+              + Nhập tay
+            </button>
+          </div>
+
+          <!-- 4 Live Summary Stat Cards -->
+          <div class="grid grid-cols-4 gap-2">
+            <div class="bg-[#F2F6F9] border border-slate-200 rounded-xl p-2.5 text-center">
+              <div class="text-[10px] font-bold text-slate-500 uppercase">Tổng kho</div>
+              <div id="stat-total" class="text-xl font-extrabold text-[#1E3446] mt-0.5">0</div>
+            </div>
+            <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5 text-center">
+              <div class="text-[10px] font-bold text-[#2E8B57] uppercase">Còn hạn</div>
+              <div id="stat-fresh" class="text-xl font-extrabold text-[#2E8B57] mt-0.5">0</div>
+            </div>
+            <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5 text-center">
+              <div class="text-[10px] font-bold text-[#D98A29] uppercase">Sắp hết</div>
+              <div id="stat-soon" class="text-xl font-extrabold text-[#D98A29] mt-0.5">0</div>
+            </div>
+            <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-2.5 text-center">
+              <div class="text-[10px] font-bold text-[#D1495B] uppercase">Hết hạn</div>
+              <div id="stat-expired" class="text-xl font-extrabold text-[#D1495B] mt-0.5">0</div>
+            </div>
+          </div>
+
+          <!-- Time Simulation Controls (referenceDate & warningDays) -->
+          <div class="bg-[#F2F6F9] rounded-xl p-3 border border-slate-200 space-y-2">
+            <div class="text-[11px] font-extrabold text-[#1E3446] flex items-center gap-1.5">
+              <i class="fa-solid fa-clock-rotate-left text-[#4F8A8B]"></i> Mô phỏng thời gian (Kiểm tra hạn sử dụng)
+            </div>
+            <div class="grid grid-cols-12 gap-2 items-end">
+              <div class="col-span-5">
+                <label class="block text-[10px] font-semibold text-slate-500 mb-1">Ngày mô phỏng</label>
+                <input id="sim-date-input" type="date" value="2026-11-30" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#1E3446]" />
+              </div>
+              <div class="col-span-3">
+                <button id="btn-reset-today" class="w-full py-1.5 px-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-[#1E3446] cursor-pointer">
+                  Hôm nay
+                </button>
+              </div>
+              <div class="col-span-4">
+                <label class="block text-[10px] font-semibold text-slate-500 mb-1">Ngưỡng cảnh báo</label>
+                <select id="warning-days-select" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#1E3446]">
+                  <option value="1">1 ngày</option>
+                  <option value="3" selected>3 ngày</option>
+                  <option value="5">5 ngày</option>
+                  <option value="7">7 ngày</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Search & Status Filter -->
+          <div class="flex gap-2">
+            <div class="relative flex-1">
+              <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+              <input id="inv-search" type="text" placeholder="Tìm tên thực phẩm hoặc mã vạch..." class="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 text-xs focus:outline-none focus:border-[#4F8A8B]" />
+            </div>
+            <select id="inv-filter" class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#1E3446]">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="fresh">Còn hạn</option>
+              <option value="soon">Sắp hết hạn</option>
+              <option value="expired">Đã hết hạn</option>
+            </select>
+          </div>
+
+          <!-- Scrollable Inventory List -->
+          <div id="inventory-list" class="space-y-2">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <!-- ==================== TAB 3: SERVER & TELEGRAM (PHẦN B) ==================== -->
+        <div id="tab-server" class="tab-panel hidden space-y-3.5">
+          <!-- FastAPI + SQLite Live Console -->
+          <div class="rounded-xl overflow-hidden border border-slate-700 bg-[#0F172A] shadow-sm">
+            <div class="px-3 py-1.5 bg-slate-800 border-b border-slate-700 flex items-center justify-between text-[11px] font-mono text-slate-300">
+              <span><i class="fa-solid fa-terminal text-emerald-400 mr-1.5"></i>FastAPI + SQLite Log (main.py)</span>
+              <button id="btn-clear-logs" class="text-[10px] text-slate-400 hover:text-white cursor-pointer">Xóa log</button>
+            </div>
+            <div id="server-log-console" class="h-40 overflow-y-auto p-2.5 font-mono text-[11px] space-y-1 text-slate-300">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+
+          <!-- product_catalog Cache Table -->
+          <div class="rounded-xl border border-slate-200 overflow-hidden bg-white">
+            <div class="px-3 py-2 bg-[#F2F6F9] border-b border-slate-200 flex items-center justify-between">
+              <span class="text-xs font-extrabold text-[#1E3446] flex items-center gap-1.5">
+                <i class="fa-solid fa-database text-[#4F8A8B]"></i> Bảng cache <code>product_catalog</code>
+              </span>
+              <span id="catalog-count" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">0 mã</span>
+            </div>
+            <div class="max-h-32 overflow-y-auto">
+              <table class="w-full text-left text-[11px]">
+                <thead class="bg-slate-50 text-slate-500 border-b border-slate-200 sticky top-0">
+                  <tr>
+                    <th class="px-2.5 py-1.5 font-semibold">Mã vạch</th>
+                    <th class="px-2.5 py-1.5 font-semibold">Tên sản phẩm</th>
+                    <th class="px-2.5 py-1.5 font-semibold">Nguồn</th>
+                  </tr>
+                </thead>
+                <tbody id="catalog-table-body" class="divide-y divide-slate-100">
+                  <!-- Populated by JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Telegram Bot Alert Simulator -->
+          <div class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0E1621] text-white shadow-md">
+            <div class="px-3.5 py-2.5 bg-[#17212B] border-b border-slate-800 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-full bg-sky-500 flex items-center justify-center text-white font-bold text-sm">
+                  <i class="fa-brands fa-telegram"></i>
+                </div>
+                <div>
+                  <div class="text-xs font-bold leading-tight">FridgeExpiryBot</div>
+                  <div class="text-[10px] text-sky-400">bot • APScheduler tự động</div>
+                </div>
+              </div>
+              <button id="btn-run-telegram" class="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold transition cursor-pointer flex items-center gap-1">
+                <i class="fa-solid fa-paper-plane"></i> Chạy lịch quét ngay
+              </button>
+            </div>
+            <div id="telegram-chat-feed" class="h-44 overflow-y-auto p-3 space-y-2.5 text-xs">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+  </main>
+
+  <!-- ==================== MODAL: NHẬP TAY (POST /scan) & CHỈNH SỬA ==================== -->
+  <div id="item-modal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="modal-title" class="text-base font-extrabold text-[#1E3446]">Thêm thực phẩm thủ công (POST /scan)</h3>
+        <button id="modal-close" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <form id="item-form" class="space-y-3 text-xs">
+        <input type="hidden" id="form-edit-id" value="" />
+        <div>
+          <label class="block font-bold text-slate-600 mb-1">Tên thực phẩm *</label>
+          <input id="form-name" type="text" required placeholder="VD: Sữa tươi Vinamilk 1L" class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:border-[#4F8A8B]" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-600 mb-1">Mã vạch (EAN13)</label>
+            <input id="form-barcode" type="text" placeholder="893..." class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono focus:outline-none focus:border-[#4F8A8B]" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-600 mb-1">Loại hình 3D</label>
+            <select id="form-shape" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white">
+              <option value="pouch">Gói (Cà phê / Snack)</option>
+              <option value="carton">Hộp giấy (Sữa)</option>
+              <option value="yogurt">Hũ (Sữa chua)</option>
+              <option value="bread">Ổ bánh mì</option>
+              <option value="bottle">Chai nước ép</option>
+              <option value="box">Hộp thực phẩm</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-slate-600 mb-1">Ngày sản xuất (NSX)</label>
+            <input id="form-nsx" type="date" value="2026-11-20" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-600 mb-1">Hạn sử dụng (HSD) *</label>
+            <input id="form-hsd" type="date" required value="2026-12-05" class="w-full px-3 py-2 rounded-xl border border-slate-300" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" id="modal-cancel" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold cursor-pointer">Hủy</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-[#1E3446] hover:bg-[#2a475f] text-white font-bold cursor-pointer">Lưu vào kho 3D</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST NOTIFICATION ==================== -->
+  <div id="toast-box" class="fixed bottom-4 left-4 z-50 space-y-2 pointer-events-none"></div>
+
+  <script>
+    /* =========================================================================
+       1. DATA MODEL & GTN_ABC BACKEND SIMULATION STATE
+       ========================================================================= */
+    const SAMPLE_PRODUCTS = [
+      {
+        key: 'coffeeshot',
+        name: 'Coffeeshot Classic',
+        brand: 'Kopiko, Mayora',
+        barcode: '8996001320051',
+        nsx: '2026-09-18',
+        hsd: '2028-03-18',
+        shape: 'pouch',
+        color: 0x3B2314,
+        accent: 0xD97706,
+        knownInOFF: true
+      },
+      {
+        key: 'milk',
+        name: 'Sữa tươi không đường',
+        brand: 'TH True Milk',
+        barcode: '8934673101234',
+        nsx: '2026-11-22',
+        hsd: '2026-12-02', // +2 ngày từ 2026-11-30
+        shape: 'carton',
+        color: 0xF8FAFC,
+        accent: 0x2563EB,
+        knownInOFF: true
+      },
+      {
+        key: 'yogurt',
+        name: 'Sữa chua có đường',
+        brand: 'Vinamilk',
+        barcode: '8934673554321',
+        nsx: '2026-11-15',
+        hsd: '2026-11-30', // Hôm nay
+        shape: 'yogurt',
+        color: 0xFFFFFF,
+        accent: 0x0EA5E9,
+        knownInOFF: true
+      },
+      {
+        key: 'bread',
+        name: 'Bánh mì nguyên cám',
+        brand: 'Staff Bakery',
+        barcode: '8936012345678',
+        nsx: '2026-11-25',
+        hsd: '2026-11-29', // -1 ngày
+        shape: 'bread',
+        color: 0xC68B59,
+        accent: 0x78350F,
+        knownInOFF: true
+      },
+      {
+        key: 'juice',
+        name: 'Nước cam ép 1L',
+        brand: 'Tropicana',
+        barcode: '8935049500112',
+        nsx: '2026-11-20',
+        hsd: '2026-12-06', // +6 ngày
+        shape: 'bottle',
+        color: 0xF97316,
+        accent: 0x16A34A,
+        knownInOFF: true
+      },
+      {
+        key: 'unknown',
+        name: 'Chưa xác định tên (8939999000123)',
+        brand: 'Không có trên OFF',
+        barcode: '8939999000123',
+        nsx: '2026-11-01',
+        hsd: '2026-12-15',
+        shape: 'box',
+        color: 0x64748B,
+        accent: 0x94A3B8,
+        knownInOFF: false
+      }
+    ];
+
+    // Simulated SQLite product_catalog cache
+    const productCatalog = {
+      '8996001320051': { name: 'Coffeeshot Classic', source: 'Open Food Facts' },
+      '8934673101234': { name: 'Sữa tươi không đường', source: 'Open Food Facts' },
+      '8934673554321': { name: 'Sữa chua có đường', source: 'Open Food Facts' },
+      '8936012345678': { name: 'Bánh mì nguyên cám', source: 'Open Food Facts' },
+      '8935049500112': { name: 'Nước cam ép 1L', source: 'Open Food Facts' }
+    };
+
+    // App State
+    let referenceDate = '2026-11-30';
+    let warningDays = 3;
+    let nextId = 1;
+    let inventory = [];
+    let selectedSample = SAMPLE_PRODUCTS[0];
+    let scannedBarcodeState = null; // Holds active barcode from Step 1
+    let barcodeTTL = 0;
+    let sharpness = 78;
+    let autoOcrEnabled = false;
+    let autoConfirmCount = 0;
+    let isAnimatingScan = false;
+
+    /* =========================================================================
+       2. UTILITY FUNCTIONS (DATE, STATUS, TOAST, LOGS)
+       ========================================================================= */
+    function formatDateVN(isoDate) {
+      if (!isoDate) return '--/--/----';
+      const [y, m, d] = isoDate.split('-');
+      return `${d}/${m}/${y}`;
+    }
+
+    function calcDaysLeft(hsdIso) {
+      const ref = new Date(referenceDate + 'T00:00:00');
+      const exp = new Date(hsdIso + 'T00:00:00');
+      return Math.round((exp - ref) / (1000 * 60 * 60 * 24));
+    }
+
+    function getStatusInfo(hsdIso) {
+      const days = calcDaysLeft(hsdIso);
+      if (days < 0) {
+        return { code: 'expired', label: 'Đã hết hạn', hex: '#D1495B', colorInt: 0xD1495B, daysText: `Quá ${Math.abs(days)} ngày`, badgeCls: 'bg-rose-100 text-[#D1495B]' };
+      } else if (days <= warningDays) {
+        return { code: 'soon', label: 'Sắp hết hạn', hex: '#D98A29', colorInt: 0xD98A29, daysText: days === 0 ? 'Hết hạn hôm nay' : `Còn ${days} ngày`, badgeCls: 'bg-amber-100 text-[#D98A29]' };
+      } else {
+        return { code: 'fresh', label: 'Còn hạn', hex: '#2E8B57', colorInt: 0x2E8B57, daysText: `Còn ${days} ngày`, badgeCls: 'bg-emerald-100 text-[#2E8B57]' };
+      }
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toast-box');
+      const el = document.createElement('div');
+      const colors = {
+        info: 'bg-[#1E3446] text-white',
+        success: 'bg-[#2E8B57] text-white',
+        warn: 'bg-[#D98A29] text-white',
+        error: 'bg-[#D1495B] text-white'
+      };
+      el.className = `${colors[type] || colors.info} px-3.5 py-2 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 transition-all`;
+      el.innerHTML = `<i class="fa-solid fa-circle-info"></i><span>${msg}</span>`;
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 2800);
+    }
+
+    function addServerLog(method, endpoint, status, detail) {
+      const consoleEl = document.getElementById('server-log-console');
+      const now = new Date();
+      const ts = now.toTimeString().split(' ')[0];
+      const methodColors = {
+        POST: 'text-emerald-400',
+        GET: 'text-sky-400',
+        PUT: 'text-amber-400',
+        DELETE: 'text-rose-400',
+        SQLITE: 'text-purple-400'
+      };
+      const row = document.createElement('div');
+      row.className = 'leading-relaxed border-b border-slate-800/70 pb-1';
+      row.innerHTML = `<span class="text-slate-500">[${ts}]</span> <span class="font-bold ${methodColors[method] || 'text-white'}">${method}</span> <span class="text-slate-200">${endpoint}</span> <span class="text-emerald-300">${status}</span> <span class="text-slate-400">— ${detail}</span>`;
+      consoleEl.appendChild(row);
+      consoleEl.scrollTop = consoleEl.scrollHeight;
+    }
+
+    function setLiveStatus(text, isBusy = false) {
+      const badge = document.getElementById('live-status-badge');
+      const label = document.getElementById('live-status-text');
+      label.textContent = text;
+      if (isBusy) {
+        badge.className = 'px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[#D98A29] text-xs font-semibold flex items-center gap-1.5';
+      } else {
+        badge.className = 'px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[#2E8B57] text-xs font-semibold flex items-center gap-1.5';
+      }
+    }
+
+    /* =========================================================================
+       3. THREE.JS 3D SMART REFRIGERATOR SCENE
+       ========================================================================= */
+    let scene, camera, renderer, controls, raycaster, mouse;
+    let doorPivot, doorIsOpen = false, doorTargetAngle = 0;
+    let scannerLedMat, scanConeMesh, scanConeMat;
+    let shelfSlots = []; // 12 slots across 4 shelves
+    let itemMeshes = new Map(); // inventory.id -> THREE.Group
+    let scanningTempGroup = null;
+    let selected3DId = null;
+
+    function initThreeScene() {
+      const canvas = document.getElementById('three-canvas');
+      const wrapper = document.getElementById('canvas-wrapper');
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xEDF3F8);
+      scene.fog = new THREE.Fog(0xEDF3F8, 12, 26);
+
+      camera = new THREE.PerspectiveCamera(42, wrapper.clientWidth / wrapper.clientHeight, 0.1, 100);
+      camera.position.set(4.1, 2.7, 5.4);
+
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(wrapper.clientWidth, wrapper.clientHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.target.set(0.15, 1.8, 0);
+      controls.minDistance = 2.6;
+      controls.maxDistance = 10.5;
+      controls.maxPolarAngle = Math.PI / 2 - 0.04;
+
+      // Lighting
+      const ambient = new THREE.AmbientLight(0xffffff, 0.72);
+      scene.add(ambient);
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+      dirLight.position.set(5, 9, 6);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 1024;
+      dirLight.shadow.mapSize.height = 1024;
+      dirLight.shadow.camera.near = 1;
+      dirLight.shadow.camera.far = 20;
+      scene.add(dirLight);
+
+      const fillLight = new THREE.DirectionalLight(0xCCE6F4, 0.35);
+      fillLight.position.set(-5, 4, -3);
+      scene.add(fillLight);
+
+      // Studio Floor & Subtle Engineering Grid
+      const floorGeo = new THREE.PlaneGeometry(30, 30);
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0xE6EEF5, roughness: 0.85, metalness: 0.05 });
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      const grid = new THREE.GridHelper(18, 24, 0xB8C9D9, 0xD5E1EC);
+      grid.position.y = 0.005;
+      scene.add(grid);
+
+      buildSmartRefrigerator();
+      buildScannerModule();
+
+      raycaster = new THREE.Raycaster();
+      mouse = new THREE.Vector2();
+      canvas.addEventListener('pointerdown', onCanvasPointerDown);
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    function buildSmartRefrigerator() {
+      const fridgeGroup = new THREE.Group();
+      scene.add(fridgeGroup);
+
+      const W = 1.9, H = 3.55, D = 1.45, T = 0.1;
+      const outerMat = new THREE.MeshStandardMaterial({ color: 0xE2E8F0, roughness: 0.32, metalness: 0.28 });
+      const innerMat = new THREE.MeshStandardMaterial({ color: 0xF8FAFC, roughness: 0.5, metalness: 0.05 });
+      const darkTrimMat = new THREE.MeshStandardMaterial({ color: 0x1E3446, roughness: 0.4, metalness: 0.3 });
+
+      // Base plinth
+      const base = new THREE.Mesh(new THREE.BoxGeometry(W - 0.06, 0.12, D - 0.06), darkTrimMat);
+      base.position.set(0, 0.06, 0);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      fridgeGroup.add(base);
+
+      // Back panel
+      const back = new THREE.Mesh(new THREE.BoxGeometry(W, H, T), outerMat);
+      back.position.set(0, 0.12 + H / 2, -D / 2 + T / 2);
+      back.castShadow = true;
+      back.receiveShadow = true;
+      fridgeGroup.add(back);
+
+      // Left & Right walls
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(T, H, D), outerMat);
+      leftWall.position.set(-W / 2 + T / 2, 0.12 + H / 2, 0);
+      leftWall.castShadow = true;
+      leftWall.receiveShadow = true;
+      fridgeGroup.add(leftWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(T, H, D), outerMat);
+      rightWall.position.set(W / 2 - T / 2, 0.12 + H / 2, 0);
+      rightWall.castShadow = true;
+      rightWall.receiveShadow = true;
+      fridgeGroup.add(rightWall);
+
+      // Top & Bottom panels
+      const topPanel = new THREE.Mesh(new THREE.BoxGeometry(W, T, D), outerMat);
+      topPanel.position.set(0, 0.12 + H - T / 2, 0);
+      topPanel.castShadow = true;
+      fridgeGroup.add(topPanel);
+
+      const bottomPanel = new THREE.Mesh(new THREE.BoxGeometry(W, T, D), outerMat);
+      bottomPanel.position.set(0, 0.12 + T / 2, 0);
+      bottomPanel.receiveShadow = true;
+      fridgeGroup.add(bottomPanel);
+
+      // Inner back glowing LED strip
+      const ledStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(1.1, 0.05, 0.04),
+        new THREE.MeshBasicMaterial({ color: 0xE0F7FA })
+      );
+      ledStrip.position.set(0, 0.12 + H - T - 0.04, -D / 2 + T + 0.15);
+      fridgeGroup.add(ledStrip);
+
+      const interiorLight = new THREE.PointLight(0xE0F4FF, 0.75, 4.5);
+      interiorLight.position.set(0, 2.8, 0.1);
+      fridgeGroup.add(interiorLight);
+
+      // 4 Translucent Glass Shelves + Slot coordinates
+      const shelfMat = new THREE.MeshStandardMaterial({
+        color: 0xDDF2F8,
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.12,
+        metalness: 0.1
+      });
+      const shelfYs = [2.95, 2.30, 1.65, 1.00];
+      shelfSlots = [];
+      shelfYs.forEach((sy, shelfIdx) => {
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(W - T * 2 - 0.02, 0.035, D - T - 0.16), shelfMat);
+        shelf.position.set(0, sy, -0.02);
+        shelf.receiveShadow = true;
+        fridgeGroup.add(shelf);
+
+        // Front aluminum trim on shelf
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(W - T * 2 - 0.02, 0.04, 0.03), outerMat);
+        trim.position.set(0, sy, (D - T - 0.16) / 2 - 0.02);
+        fridgeGroup.add(trim);
+
+        // 3 slots per shelf (left, center, right)
+        [-0.5, 0, 0.5].forEach((sx, colIdx) => {
+          shelfSlots.push({
+            index: shelfIdx * 3 + colIdx,
+            x: sx,
+            y: sy + 0.02,
+            z: 0.08,
+            occupiedBy: null
+          });
+        });
+      });
+
+      // Bottom Crisper Drawer
+      const crisperMat = new THREE.MeshStandardMaterial({
+        color: 0xBFE3F2,
+        transparent: true,
+        opacity: 0.48,
+        roughness: 0.15
+      });
+      const crisper = new THREE.Mesh(new THREE.BoxGeometry(W - T * 2 - 0.08, 0.56, D - T - 0.18), crisperMat);
+      crisper.position.set(0, 0.54, -0.02);
+      fridgeGroup.add(crisper);
+
+      // Hinged Front Door (pivots on left edge)
+      doorPivot = new THREE.Group();
+      doorPivot.position.set(-W / 2, 0.12 + H / 2, D / 2);
+      fridgeGroup.add(doorPivot);
+
+      const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(W, H, 0.1), outerMat);
+      doorPanel.position.set(W / 2, 0, 0.05);
+      doorPanel.castShadow = true;
+      doorPanel.receiveShadow = true;
+      doorPivot.add(doorPanel);
+
+      // Sleek vertical handle
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.35, 0.06), darkTrimMat);
+      handle.position.set(W - 0.14, 0.15, 0.13);
+      handle.castShadow = true;
+      doorPivot.add(handle);
+
+      // Smart mini display on exterior door
+      const screenPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.62, 0.02),
+        new THREE.MeshStandardMaterial({ color: 0x1E3446, roughness: 0.2, metalness: 0.4 })
+      );
+      screenPanel.position.set(W - 0.48, 0.55, 0.105);
+      doorPivot.add(screenPanel);
+
+      const screenGlow = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.36, 0.54),
+        new THREE.MeshBasicMaterial({ color: 0x4F8A8B })
+      );
+      screenGlow.position.set(W - 0.48, 0.55, 0.118);
+      doorPivot.add(screenGlow);
+    }
+
+    function buildScannerModule() {
+      // Mounted on upper-right exterior side of the fridge
+      const scannerGroup = new THREE.Group();
+      scannerGroup.position.set(1.06, 2.75, 0.28);
+      scene.add(scannerGroup);
+
+      const housingMat = new THREE.MeshStandardMaterial({ color: 0x1E293B, roughness: 0.35, metalness: 0.45 });
+      const housing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.36, 0.28), housingMat);
+      housing.castShadow = true;
+      scannerGroup.add(housing);
+
+      // Camera Lens facing right (+X)
+      const lens = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.065, 0.065, 0.06, 24),
+        new THREE.MeshStandardMaterial({ color: 0x0F172A, roughness: 0.1, metalness: 0.9 })
+      );
+      lens.rotation.z = Math.PI / 2;
+      lens.position.set(0.13, 0.04, 0);
+      scannerGroup.add(lens);
+
+      // Status LED ring around lens
+      scannerLedMat = new THREE.MeshBasicMaterial({ color: 0x38BDF8 });
+      const ledRing = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.012, 12, 28), scannerLedMat);
+      ledRing.rotation.y = Math.PI / 2;
+      ledRing.position.set(0.125, 0.04, 0);
+      scannerGroup.add(ledRing);
+
+      // Animated Laser / Scan Cone extending to the right
+      scanConeMat = new THREE.MeshBasicMaterial({
+        color: 0x22C55E,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      scanConeMesh = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 24, 1, true), scanConeMat);
+      scanConeMesh.rotation.z = Math.PI / 2;
+      scanConeMesh.position.set(0.56, 0.04, 0);
+      scannerGroup.add(scanConeMesh);
+    }
+
+    function createFood3DModel(item, statusColorInt) {
+      const group = new THREE.Group();
+      group.userData = { itemId: item.id };
+
+      const mainMat = new THREE.MeshStandardMaterial({ color: item.color || 0x4F8A8B, roughness: 0.45, metalness: 0.08 });
+      const accentMat = new THREE.MeshStandardMaterial({ color: item.accent || 0x1E3446, roughness: 0.35 });
+
+      if (item.shape === 'pouch') {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.36, 0.09), mainMat);
+        body.position.y = 0.2;
+        body.castShadow = true;
+        group.add(body);
+        const label = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.11, 0.095), accentMat);
+        label.position.y = 0.24;
+        group.add(label);
+      } else if (item.shape === 'carton') {
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, 0.22), mainMat);
+        body.position.y = 0.23;
+        body.castShadow = true;
+        group.add(body);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.14, 0.23), accentMat);
+        stripe.position.y = 0.26;
+        group.add(stripe);
+        const top = new THREE.Mesh(new THREE.ConeGeometry(0.155, 0.12, 4), mainMat);
+        top.rotation.y = Math.PI / 4;
+        top.position.y = 0.5;
+        group.add(top);
+      } else if (item.shape === 'yogurt') {
+        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.095, 0.22, 20), mainMat);
+        cup.position.y = 0.13;
+        cup.castShadow = true;
+        group.add(cup);
+        const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.025, 20), accentMat);
+        lid.position.y = 0.25;
+        group.add(lid);
+      } else if (item.shape === 'bread') {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.18, 0.22), mainMat);
+        base.position.y = 0.11;
+        base.castShadow = true;
+        group.add(base);
+        const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 16), accentMat);
+        dome.rotation.z = Math.PI / 2;
+        dome.position.y = 0.2;
+        group.add(dome);
+      } else if (item.shape === 'bottle') {
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 20), mainMat);
+        body.position.y = 0.19;
+        body.castShadow = true;
+        group.add(body);
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.11, 0.12, 20), mainMat);
+        neck.position.y = 0.42;
+        group.add(neck);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.045, 16), accentMat);
+        cap.position.y = 0.50;
+        group.add(cap);
+      } else {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.24), mainMat);
+        box.position.y = 0.16;
+        box.castShadow = true;
+        group.add(box);
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.07, 0.25), accentMat);
+        band.position.y = 0.16;
+        group.add(band);
+      }
+
+      // Color-coded glowing status ring at base
+      const ringMat = new THREE.MeshBasicMaterial({ color: statusColorInt, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.21, 28), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.015;
+      ring.name = 'statusRing';
+      group.add(ring);
+
+      return group;
+    }
+
+    function sync3DFridgeItems() {
+      // Remove meshes for deleted items
+      const activeIds = new Set(inventory.map(i => i.id));
+      for (const [id, mesh] of itemMeshes.entries()) {
+        if (!activeIds.has(id)) {
+          scene.remove(mesh);
+          itemMeshes.delete(id);
+          const slot = shelfSlots.find(s => s.occupiedBy === id);
+          if (slot) slot.occupiedBy = null;
+        }
+      }
+
+      // Add or update existing items
+      inventory.forEach(item => {
+        const st = getStatusInfo(item.hsd);
+        if (!itemMeshes.has(item.id)) {
+          const freeSlot = shelfSlots.find(s => s.occupiedBy === null);
+          if (freeSlot) {
+            freeSlot.occupiedBy = item.id;
+            const model = createFood3DModel(item, st.colorInt);
+            model.position.set(freeSlot.x, freeSlot.y, freeSlot.z);
+            scene.add(model);
+            itemMeshes.set(item.id, model);
+          }
+        } else {
+          // Update status ring color
+          const model = itemMeshes.get(item.id);
+          const ring = model.getObjectByName('statusRing');
+          if (ring) ring.material.color.setHex(st.colorInt);
+        }
+      });
+    }
+
+    function onCanvasPointerDown(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(mouse, camera);
+      const targets = Array.from(itemMeshes.values());
+      const hits = raycaster.intersectObjects(targets, true);
+
+      if (hits.length > 0) {
+        let obj = hits[0].object;
+        while (obj.parent && !obj.userData.itemId) obj = obj.parent;
+        if (obj.userData.itemId) {
+          showItemHUD(obj.userData.itemId);
+        }
+      }
+    }
+
+    function showItemHUD(itemId) {
+      const item = inventory.find(i => i.id === itemId);
+      if (!item) return;
+      selected3DId = itemId;
+      const st = getStatusInfo(item.hsd);
+      document.getElementById('hud-status-badge').className = `inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide mb-1 ${st.badgeCls}`;
+      document.getElementById('hud-status-badge').textContent = st.label;
+      document.getElementById('hud-item-name').textContent = item.name;
+      document.getElementById('hud-barcode').textContent = item.barcode || 'Nhập tay';
+      document.getElementById('hud-nsx').textContent = formatDateVN(item.nsx);
+      document.getElementById('hud-hsd').textContent = formatDateVN(item.hsd);
+      document.getElementById('hud-days').textContent = st.daysText;
+      document.getElementById('hud-days').style.color = st.hex;
+      document.getElementById('hud-item-card').classList.remove('hidden');
+    }
+
+    function onWindowResize() {
+      const wrapper = document.getElementById('canvas-wrapper');
+      if (!wrapper || !renderer) return;
+      camera.aspect = wrapper.clientWidth / wrapper.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(wrapper.clientWidth, wrapper.clientHeight);
+    }
+
+    function animateThree() {
+      requestAnimationFrame(animateThree);
+
+      // Smooth door rotation
+      if (doorPivot) {
+        doorPivot.rotation.y += (doorTargetAngle - doorPivot.rotation.y) * 0.08;
+      }
+
+      // Gentle pulse on scan cone if visible
+      if (scanConeMat && scanConeMat.opacity > 0.01) {
+        scanConeMesh.rotation.x += 0.04;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    function setDoorOpen(open) {
+      doorIsOpen = open;
+      doorTargetAngle = open ? -1.92 : 0;
+      document.getElementById('door-btn-label').textContent = open ? 'Đóng cửa tủ' : 'Mở cửa tủ';
+    }
+
+    /* =========================================================================
+       4. 3D SCANNING ANIMATION PIPELINE (BARCODE -> OCR -> STORE IN FRIDGE)
+       ========================================================================= */
+    function setScanBanner(visible, text = '', dotColor = 'bg-emerald-400') {
+      const banner = document.getElementById('scan-stage-banner');
+      if (!visible) { banner.classList.add('hidden'); return; }
+      banner.classList.remove('hidden');
+      document.getElementById('scan-stage-text').textContent = text;
+      document.getElementById('scan-stage-dot').className = `w-2.5 h-2.5 rounded-full ${dotColor} pulse-dot`;
+    }
+
+    function animateTempScanItem(sample, stage, onComplete) {
+      if (scanningTempGroup) {
+        scene.remove(scanningTempGroup);
+        scanningTempGroup = null;
+      }
+      const st = getStatusInfo(sample.hsd);
+      scanningTempGroup = createFood3DModel({ ...sample, id: -1 }, st.colorInt);
+      scene.add(scanningTempGroup);
+
+      if (stage === 'barcode') {
+        // Glide in front of mounted scanner module (x=1.85, y=2.62, z=0.28)
+        scannerLedMat.color.setHex(0x22C55E);
+        scanConeMat.color.setHex(0x22C55E);
+        scanConeMat.opacity = 0.28;
+        setScanBanner(true, `Bước 1: Đang quét mã vạch EAN13 (${sample.barcode})...`, 'bg-emerald-400');
+
+        let t = 0;
+        const startPos = new THREE.Vector3(2.8, 2.6, 0.9);
+        const endPos = new THREE.Vector3(1.82, 2.6, 0.28);
+        function step() {
+          t += 0.04;
+          scanningTempGroup.position.lerpVectors(startPos, endPos, Math.min(t, 1));
+          scanningTempGroup.rotation.y = Math.sin(t * Math.PI) * 0.25;
+          if (t < 1.25) requestAnimationFrame(step);
+          else {
+            scanConeMat.opacity = 0;
+            scannerLedMat.color.setHex(0x38BDF8);
+            setScanBanner(false);
+            if (onComplete) onComplete();
+          }
+        }
+        step();
+      } else if (stage === 'ocr_and_store') {
+        // Stage 2: OCR yellow pulse -> Stage 3: Open door & glide into shelf
+        scanningTempGroup.position.set(1.82, 2.6, 0.28);
+        scannerLedMat.color.setHex(0xF59E0B);
+        scanConeMat.color.setHex(0xF59E0B);
+        scanConeMat.opacity = 0.30;
+        setScanBanner(true, `Bước 2: Đọc OCR ngày NSX/HSD (${formatDateVN(sample.hsd)})...`, 'bg-amber-400');
+
+        let t = 0;
+        function stepOcr() {
+          t += 0.035;
+          scanningTempGroup.rotation.y = Math.sin(t * Math.PI * 2) * 0.55;
+          scanningTempGroup.rotation.z = Math.sin(t * Math.PI) * 0.2;
+          if (t < 1.1) {
+            requestAnimationFrame(stepOcr);
+          } else {
+            // Stage 3: Store into fridge
+            scanConeMat.opacity = 0;
+            scannerLedMat.color.setHex(0x2E8B57);
+            setDoorOpen(true);
+            setScanBanner(true, `Bước 3: Mở cửa tủ và đưa "${sample.name}" lên kệ...`, 'bg-sky-400');
+
+            const freeSlot = shelfSlots.find(s => s.occupiedBy === null) || shelfSlots[0];
+            const startPos = scanningTempGroup.position.clone();
+            const midPos = new THREE.Vector3(1.1, freeSlot.y + 0.2, 1.35);
+            const endPos = new THREE.Vector3(freeSlot.x, freeSlot.y, freeSlot.z);
+
+            let p = 0;
+            function stepGlide() {
+              p += 0.03;
+              if (p < 0.5) {
+                scanningTempGroup.position.lerpVectors(startPos, midPos, p * 2);
+              } else {
+                scanningTempGroup.position.lerpVectors(midPos, endPos, Math.min((p - 0.5) * 2, 1));
+              }
+              scanningTempGroup.rotation.set(0, 0, 0);
+              if (p < 1.05) {
+                requestAnimationFrame(stepGlide);
+              } else {
+                scene.remove(scanningTempGroup);
+                scanningTempGroup = null;
+                scannerLedMat.color.setHex(0x38BDF8);
+                setScanBanner(false);
+                if (onComplete) onComplete();
+              }
+            }
+            stepGlide();
+          }
+        }
+        stepOcr();
+      }
+    }
+
+    /* =========================================================================
+       5. TAB 1: VIEWFINDER 2D CANVAS & SCANNER LOGIC (PHẦN A)
+       ========================================================================= */
+    function drawViewfinder() {
+      const cvs = document.getElementById('scanner-viewfinder');
+      if (!cvs) return;
+      const ctx = cvs.getContext('2d');
+      const W = cvs.width, H = cvs.height;
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(0, 0, W, H);
+
+      // Simulate blur if sharpness < 40
+      ctx.save();
+      if (sharpness < 40) {
+        ctx.filter = `blur(${((40 - sharpness) / 10).toFixed(1)}px)`;
+      }
+
+      // Draw product card inside camera feed
+      ctx.fillStyle = '#1E293B';
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(65, 22, 350, 166, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      // Product Name & Barcode lines
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = 'bold 16px Inter, sans-serif';
+      ctx.fillText(selectedSample.name, 88, 52);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '12px monospace';
+      ctx.fillText(`EAN13: ${selectedSample.barcode}`, 88, 72);
+
+      // Draw mini barcode bars
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(88, 82, 130, 32);
+      ctx.fillStyle = '#0F172A';
+      for (let i = 0; i < 24; i++) {
+        const bw = (i % 3 === 0) ? 3 : 1.5;
+        ctx.fillRect(94 + i * 5, 86, bw, 24);
+      }
+
+      // Draw NSX/HSD printed area
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(88, 128, 304, 46);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = 'bold 13px monospace';
+      ctx.fillText(`NSX: ${formatDateVN(selectedSample.nsx)}   HSD: ${formatDateVN(selectedSample.hsd)}`, 102, 156);
+
+      ctx.restore();
+
+      // Green Bounding Box for detected EAN-13 barcode
+      ctx.strokeStyle = scannedBarcodeState ? '#22C55E' : '#38BDF8';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(84, 78, 138, 40);
+      ctx.fillStyle = scannedBarcodeState ? '#22C55E' : '#38BDF8';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText(scannedBarcodeState ? 'EAN13 OK' : 'BARCODE', 86, 74);
+
+      // Yellow ROI Rectangle ("Đưa ngày NSX/HSD vào khung vàng")
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(84, 124, 312, 54);
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#FACC15';
+      ctx.font = 'bold 10px Inter, sans-serif';
+      ctx.fillText('Đưa ngày NSX/HSD vào khung vàng (ROI)', 86, 120);
+
+      // Update live status bar
+      const ocrState = sharpness < 40 ? 'TẠM DỪNG (MỜ)' : (autoOcrEnabled ? `TỰ ĐỘNG (${autoConfirmCount}/2)` : 'SẴN SÀNG');
+      const ttlText = scannedBarcodeState ? `${barcodeTTL}s` : '--';
+      document.getElementById('cam-ttl-label').textContent = `TTL sản phẩm: ${ttlText}`;
+      document.getElementById('scanner-status-bar').textContent =
+        `OCR: ${ocrState} | Độ nét (Net): ${sharpness} | Tự động: ${autoOcrEnabled ? 'BẬT' : 'TẮT'} | TTL: ${ttlText}`;
+    }
+
+    function executeStep1Barcode(onDone) {
+      if (isAnimatingScan) return;
+      isAnimatingScan = true;
+      setLiveStatus('Đang quét mã vạch (POST /api/barcode)...', true);
+
+      animateTempScanItem(selectedSample, 'barcode', () => {
+        isAnimatingScan = false;
+        scannedBarcodeState = selectedSample;
+        barcodeTTL = 120;
+
+        // Backend lookup simulation
+        const cached = productCatalog[selectedSample.barcode];
+        if (cached) {
+          addServerLog('POST', '/api/barcode', '200 OK', `Cache HIT: ${cached.name} (${selectedSample.barcode})`);
+        } else {
+          addServerLog('POST', '/api/barcode', '200 OK', `Open Food Facts MISS → fallback "${selectedSample.name}"`);
+        }
+
+        document.getElementById('btn-step2-ocr').disabled = false;
+        setLiveStatus('Đã nhận mã vạch — Chờ đọc OCR', false);
+        showToast(`Đã quét mã vạch: ${selectedSample.barcode}`, 'success');
+        drawViewfinder();
+        if (onDone) onDone();
+      });
+    }
+
+    function executeStep2OcrAndStore() {
+      if (isAnimatingScan) return;
+      if (sharpness < 40) {
+        showToast('Ảnh mờ (Net < 40) — Không đủ độ nét để đọc OCR!', 'error');
+        addServerLog('POST', '/api/expiry', '422 SKIP', `Độ nét ${sharpness} < SHARP_MIN(40)`);
+        return;
+      }
+
+      const target = scannedBarcodeState || selectedSample;
+      isAnimatingScan = true;
+      setLiveStatus('Đang đọc OCR & nhập tủ 3D (POST /api/expiry)...', true);
+
+      animateTempScanItem(target, 'ocr_and_store', () => {
+        isAnimatingScan = false;
+        const catalogEntry = productCatalog[target.barcode];
+        const finalName = catalogEntry ? catalogEntry.name : target.name;
+
+        const newItem = {
+          id: nextId++,
+          name: finalName,
+          barcode: target.barcode,
+          nsx: target.nsx,
+          hsd: target.hsd,
+          shape: target.shape,
+          color: target.color,
+          accent: target.accent
+        };
+        inventory.unshift(newItem);
+
+        addServerLog('POST', '/api/expiry', '201 Created', `Lưu "${newItem.name}" (HSD ${formatDateVN(newItem.hsd)}) vào SQLite`);
+        addServerLog('GET', '/api/products', '200 OK', `Đồng bộ ${inventory.length} lô thực phẩm lên Web & 3D`);
+
+        scannedBarcodeState = null;
+        barcodeTTL = 0;
+        autoConfirmCount = 0;
+        setLiveStatus('Hệ thống sẵn sàng', false);
+        showToast(`Đã nhập "${newItem.name}" vào tủ lạnh 3D!`, 'success');
+
+        refreshAllUI();
+        const st = getStatusInfo(newItem.hsd);
+        if (st.code !== 'fresh') {
+          pushTelegramAlert(`⚠️ Cảnh báo mới khi nhập kho:\n• ${newItem.name} — ${st.label} (${st.daysText})`);
+        }
+      });
+    }
+
+    /* =========================================================================
+       6. RENDER UI (SAMPLE TRAY, INVENTORY, CATALOG, TELEGRAM)
+       ========================================================================= */
+    function renderSampleTray() {
+      const tray = document.getElementById('sample-tray');
+      tray.innerHTML = '';
+      SAMPLE_PRODUCTS.forEach(p => {
+        const st = getStatusInfo(p.hsd);
+        const isSel = selectedSample.key === p.key;
+        const card = document.createElement('button');
+        card.className = `text-left p-2.5 rounded-xl border transition cursor-pointer ${isSel ? 'bg-[#EAF3F5] border-[#4F8A8B] ring-2 ring-[#4F8A8B]/30' : 'bg-white border-slate-200 hover:border-slate-300'}`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-1 mb-1">
+            <span class="text-[10px] font-mono text-slate-400">${p.barcode}</span>
+            <span class="w-2 h-2 rounded-full" style="background:${st.hex}"></span>
+          </div>
+          <div class="text-xs font-bold text-[#1E3446] truncate">${p.name}</div>
+          <div class="text-[10px] text-slate-500 mt-0.5">HSD: ${formatDateVN(p.hsd)}</div>
+        `;
+        card.onclick = () => {
+          selectedSample = p;
+          scannedBarcodeState = null;
+          barcodeTTL = 0;
+          renderSampleTray();
+          drawViewfinder();
+        };
+        tray.appendChild(card);
+      });
+    }
+
+    function renderInventory() {
+      const search = document.getElementById('inv-search').value.trim().toLowerCase();
+      const filter = document.getElementById('inv-filter').value;
+
+      let fresh = 0, soon = 0, expired = 0;
+      inventory.forEach(item => {
+        const st = getStatusInfo(item.hsd);
+        if (st.code === 'fresh') fresh++;
+        else if (st.code === 'soon') soon++;
+        else expired++;
+      });
+
+      document.getElementById('stat-total').textContent = inventory.length;
+      document.getElementById('stat-fresh').textContent = fresh;
+      document.getElementById('stat-soon').textContent = soon;
+      document.getElementById('stat-expired').textContent = expired;
+
+      const attention = soon + expired;
+      document.getElementById('hero-alert-title').textContent = `${attention} lô thực phẩm cần chú ý`;
+      document.getElementById('hero-alert-sub').textContent = `Có ${soon} lô sắp hết hạn và ${expired} lô đã hết hạn (mốc ${formatDateVN(referenceDate)}).`;
+
+      const listEl = document.getElementById('inventory-list');
+      listEl.innerHTML = '';
+
+      const filtered = inventory.filter(item => {
+        const st = getStatusInfo(item.hsd);
+        const matchSearch = item.name.toLowerCase().includes(search) || (item.barcode || '').includes(search);
+        const matchFilter = filter === 'all' || st.code === filter;
+        return matchSearch && matchFilter;
+      });
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="text-center py-6 text-xs text-slate-400">Không có thực phẩm phù hợp.</div>`;
+        return;
+      }
+
+      filtered.forEach(item => {
+        const st = getStatusInfo(item.hsd);
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition flex items-center justify-between gap-2 shadow-2xs';
+        row.innerHTML = `
+          <div class="min-w-0 flex-1 cursor-pointer" data-focus-id="${item.id}">
+            <div class="flex items-center gap-1.5 mb-0.5">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${st.badgeCls}">${st.label}</span>
+              <span class="text-[10px] font-mono text-slate-400">${item.barcode || 'Nhập tay'}</span>
+            </div>
+            <div class="text-xs font-bold text-[#1E3446] truncate">${item.name}</div>
+            <div class="text-[11px] text-slate-500">HSD: <strong>${formatDateVN(item.hsd)}</strong> • <span style="color:${st.hex}" class="font-semibold">${st.daysText}</span></div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button data-edit-id="${item.id}" class="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs cursor-pointer" title="Sửa & Lưu cache">
+              <i class="fa-solid fa-pen"></i>
+            </button>
+            <button data-del-id="${item.id}" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-[#D1495B] text-xs cursor-pointer" title="Xóa khỏi tủ">
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+          </div>
+        `;
+        listEl.appendChild(row);
+      });
+
+      // Attach row actions
+      listEl.querySelectorAll('[data-focus-id]').forEach(el => {
+        el.onclick = () => showItemHUD(Number(el.dataset.focusId));
+      });
+      listEl.querySelectorAll('[data-edit-id]').forEach(el => {
+        el.onclick = () => openItemModal(Number(el.dataset.editId));
+      });
+      listEl.querySelectorAll('[data-del-id]').forEach(el => {
+        el.onclick = () => deleteInventoryItem(Number(el.dataset.delId));
+      });
+    }
+
+    function renderCatalogTable() {
+      const tbody = document.getElementById('catalog-table-body');
+      const entries = Object.entries(productCatalog);
+      document.getElementById('catalog-count').textContent = `${entries.length} mã`;
+      tbody.innerHTML = entries.map(([bc, info]) => `
+        <tr>
+          <td class="px-2.5 py-1.5 font-mono text-slate-600">${bc}</td>
+          <td class="px-2.5 py-1.5 font-semibold text-[#1E3446]">${info.name}</td>
+          <td class="px-2.5 py-1.5 text-slate-500">${info.source}</td>
+        </tr>
+      `).join('');
+    }
+
+    function pushTelegramAlert(text) {
+      const feed = document.getElementById('telegram-chat-feed');
+      const now = new Date().toTimeString().slice(0, 5);
+      const bubble = document.createElement('div');
+      bubble.className = 'bg-[#182533] border border-slate-700/70 rounded-xl rounded-tl-xs p-2.5 text-slate-100 whitespace-pre-line leading-relaxed';
+      bubble.innerHTML = `${text}<div class="text-[10px] text-slate-400 text-right mt-1">${now}</div>`;
+      feed.appendChild(bubble);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function runTelegramScheduler() {
+      const soonItems = inventory.filter(i => getStatusInfo(i.hsd).code === 'soon');
+      const expItems = inventory.filter(i => getStatusInfo(i.hsd).code === 'expired');
+
+      if (soonItems.length === 0 && expItems.length === 0) {
+        pushTelegramAlert(`✅ [APScheduler — ${formatDateVN(referenceDate)}]\nTất cả ${inventory.length} lô thực phẩm đều còn hạn an toàn.`);
+        addServerLog('POST', '/telegram/notify', '200 OK', 'Không có thực phẩm sắp/đã hết hạn');
+        return;
+      }
+
+      let lines = [`🔔 CẢNH BÁO HẠN SỬ DỤNG (${formatDateVN(referenceDate)}):`];
+      if (expItems.length > 0) {
+        lines.push(`\n🔴 ĐÃ HẾT HẠN (${expItems.length}):`);
+        expItems.forEach(i => lines.push(`• ${i.name} (${getStatusInfo(i.hsd).daysText})`));
+      }
+      if (soonItems.length > 0) {
+        lines.push(`\n🟠 SẮP HẾT HẠN (${soonItems.length}):`);
+        soonItems.forEach(i => lines.push(`• ${i.name} — ${getStatusInfo(i.hsd).daysText} (${formatDateVN(i.hsd)})`));
+      }
+      pushTelegramAlert(lines.join('\n'));
+      addServerLog('POST', '/telegram/notify', '200 OK', `Đã gửi cảnh báo ${expItems.length + soonItems.length} lô qua FridgeExpiryBot`);
+    }
+
+    function deleteInventoryItem(id) {
+      const target = inventory.find(i => i.id === id);
+      if (!target) return;
+      inventory = inventory.filter(i => i.id !== id);
+      if (selected3DId === id) {
+        document.getElementById('hud-item-card').classList.add('hidden');
+        selected3DId = null;
+      }
+      addServerLog('DELETE', `/api/products/${id}`, '200 OK', `Đã xóa "${target.name}" khỏi SQLite & tủ 3D`);
+      showToast(`Đã lấy "${target.name}" ra khỏi tủ.`, 'info');
+      refreshAllUI();
+    }
+
+    function openItemModal(editId = null) {
+      const modal = document.getElementById('item-modal');
+      const title = document.getElementById('modal-title');
+      document.getElementById('form-edit-id').value = editId || '';
+      if (editId) {
+        const item = inventory.find(i => i.id === editId);
+        if (!item) return;
+        title.textContent = `Chỉnh sửa thực phẩm (PUT /api/products/${editId})`;
+        document.getElementById('form-name').value = item.name;
+        document.getElementById('form-barcode').value = item.barcode || '';
+        document.getElementById('form-shape').value = item.shape || 'box';
+        document.getElementById('form-nsx').value = item.nsx || '2026-11-20';
+        document.getElementById('form-hsd').value = item.hsd;
+      } else {
+        title.textContent = 'Thêm thực phẩm thủ công (POST /scan)';
+        document.getElementById('item-form').reset();
+        document.getElementById('form-nsx').value = '2026-11-25';
+        document.getElementById('form-hsd').value = '2026-12-05';
+      }
+      modal.classList.remove('hidden');
+    }
+
+    function refreshAllUI() {
+      sync3DFridgeItems();
+      renderInventory();
+      renderSampleTray();
+      renderCatalogTable();
+      drawViewfinder();
+      if (selected3DId) showItemHUD(selected3DId);
+    }
+
+    /* =========================================================================
+       7. EVENT LISTENERS & INITIALIZATION
+       ========================================================================= */
+    function bindEvents() {
+      // Tabs
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.onclick = () => {
+          document.querySelectorAll('.tab-btn').forEach(b => {
+            b.className = 'tab-btn px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer text-slate-600 hover:bg-slate-200/70';
+          });
+          btn.className = 'tab-btn active px-2 py-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer bg-[#1E3446] text-white shadow-sm';
+          document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+          document.getElementById(btn.dataset.tab).classList.remove('hidden');
+        };
+      });
+
+      // Header 3D buttons
+      document.getElementById('btn-toggle-door').onclick = () => setDoorOpen(!doorIsOpen);
+      document.getElementById('btn-reset-cam').onclick = () => {
+        camera.position.set(4.1, 2.7, 5.4);
+        controls.target.set(0.15, 1.8, 0);
+      };
+
+      // HUD buttons
+      document.getElementById('hud-close-btn').onclick = () => {
+        document.getElementById('hud-item-card').classList.add('hidden');
+        selected3DId = null;
+      };
+      document.getElementById('hud-delete-btn').onclick = () => {
+        if (selected3DId) deleteInventoryItem(selected3DId);
+      };
+
+      // Sharpness slider
+      document.getElementById('sharpness-slider').oninput = (e) => {
+        sharpness = Number(e.target.value);
+        const valEl = document.getElementById('sharpness-val');
+        const warnEl = document.getElementById('sharpness-warn');
+        valEl.textContent = sharpness;
+        if (sharpness < 40) {
+          valEl.className = 'font-mono font-bold px-2 py-0.5 rounded bg-rose-100 text-[#D1495B]';
+          warnEl.classList.remove('hidden');
+        } else {
+          valEl.className = 'font-mono font-bold px-2 py-0.5 rounded bg-emerald-100 text-[#2E8B57]';
+          warnEl.classList.add('hidden');
+        }
+        drawViewfinder();
+      };
+
+      // Scanner buttons
+      document.getElementById('btn-step1-barcode').onclick = () => executeStep1Barcode();
+      document.getElementById('btn-step2-ocr').onclick = () => executeStep2OcrAndStore();
+      document.getElementById('btn-key-s').onclick = () => executeStep2OcrAndStore();
+      document.getElementById('btn-key-a').onclick = () => {
+        autoOcrEnabled = !autoOcrEnabled;
+        autoConfirmCount = 0;
+        document.getElementById('auto-ocr-label').textContent = `OCR Tự động (Phím A): ${autoOcrEnabled ? 'BẬT' : 'TẮT'}`;
+        showToast(`Chế độ OCR tự động: ${autoOcrEnabled ? 'BẬT (CONFIRM_READS = 2)' : 'TẮT'}`, 'info');
+        drawViewfinder();
+      };
+      document.getElementById('btn-auto-pipeline').onclick = () => {
+        if (sharpness < 40) {
+          showToast('Vui lòng tăng độ nét >= 40 trước khi quét tự động!', 'warn');
+          return;
+        }
+        executeStep1Barcode(() => {
+          setTimeout(() => executeStep2OcrAndStore(), 260);
+        });
+      };
+
+      // Keyboard shortcuts (S and A)
+      window.addEventListener('keydown', (e) => {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+        if (e.key.toLowerCase() === 's') executeStep2OcrAndStore();
+        if (e.key.toLowerCase() === 'a') document.getElementById('btn-key-a').click();
+      });
+
+      // Time Simulation Controls
+      document.getElementById('sim-date-input').onchange = (e) => {
+        referenceDate = e.target.value;
+        refreshAllUI();
+        runTelegramScheduler();
+      };
+      document.getElementById('btn-reset-today').onclick = () => {
+        referenceDate = '2026-11-30';
+        document.getElementById('sim-date-input').value = referenceDate;
+        refreshAllUI();
+      };
+      document.getElementById('warning-days-select').onchange = (e) => {
+        warningDays = Number(e.target.value);
+        refreshAllUI();
+      };
+
+      // Search & Filter
+      document.getElementById('inv-search').oninput = renderInventory;
+      document.getElementById('inv-filter').onchange = renderInventory;
+
+      // Modal
+      document.getElementById('btn-open-manual-modal').onclick = () => openItemModal(null);
+      document.getElementById('modal-close').onclick = () => document.getElementById('item-modal').classList.add('hidden');
+      document.getElementById('modal-cancel').onclick = () => document.getElementById('item-modal').classList.add('hidden');
+      document.getElementById('item-form').onsubmit = (e) => {
+        e.preventDefault();
+        const editId = document.getElementById('form-edit-id').value;
+        const name = document.getElementById('form-name').value.trim();
+        const barcode = document.getElementById('form-barcode').value.trim();
+        const shape = document.getElementById('form-shape').value;
+        const nsx = document.getElementById('form-nsx').value;
+        const hsd = document.getElementById('form-hsd').value;
+
+        if (editId) {
+          const item = inventory.find(i => i.id === Number(editId));
+          if (item) {
+            item.name = name;
+            item.barcode = barcode;
+            item.shape = shape;
+            item.nsx = nsx;
+            item.hsd = hsd;
+            if (barcode) {
+              productCatalog[barcode] = { name, source: 'Người dùng chỉnh sửa' };
+              addServerLog('SQLITE', 'product_catalog', 'UPSERT', `Đã lưu cache tên "${name}" cho mã ${barcode}`);
+            }
+            addServerLog('PUT', `/api/products/${editId}`, '200 OK', `Cập nhật "${name}"`);
+          }
+        } else {
+          const newItem = { id: nextId++, name, barcode, shape, nsx, hsd, color: 0x4F8A8B, accent: 0x1E3446 };
+          inventory.unshift(newItem);
+          if (barcode && !productCatalog[barcode]) {
+            productCatalog[barcode] = { name, source: 'Nhập tay' };
+          }
+          addServerLog('POST', '/scan', '201 Created', `Nhập tay "${name}" (HSD ${formatDateVN(hsd)})`);
+        }
+
+        document.getElementById('item-modal').classList.add('hidden');
+        refreshAllUI();
+        showToast('Đã lưu thông tin thực phẩm!', 'success');
+      };
+
+      // Server & Telegram buttons
+      document.getElementById('btn-clear-logs').onclick = () => {
+        document.getElementById('server-log-console').innerHTML = '';
+      };
+      document.getElementById('btn-run-telegram').onclick = runTelegramScheduler;
+
+      // 1-second loop for Barcode TTL countdown & Auto-OCR simulation
+      setInterval(() => {
+        if (scannedBarcodeState && barcodeTTL > 0) {
+          barcodeTTL--;
+          if (barcodeTTL === 0) scannedBarcodeState = null;
+          drawViewfinder();
+        }
+        if (autoOcrEnabled && scannedBarcodeState && sharpness >= 40 && !isAnimatingScan) {
+          autoConfirmCount++;
+          drawViewfinder();
+          if (autoConfirmCount >= 2) {
+            executeStep2OcrAndStore();
+          }
+        }
+      }, 1000);
+    }
+
+    window.onload = function () {
+      initThreeScene();
+      bindEvents();
+
+      // Pre-populate 4 initial items in the 3D fridge
+      [SAMPLE_PRODUCTS[0], SAMPLE_PRODUCTS[1], SAMPLE_PRODUCTS[3], SAMPLE_PRODUCTS[4]].forEach(p => {
+        inventory.push({
+          id: nextId++,
+          name: p.name,
+          barcode: p.barcode,
+          nsx: p.nsx,
+          hsd: p.hsd,
+          shape: p.shape,
+          color: p.color,
+          accent: p.accent
+        });
+      });
+
+      addServerLog('GET', '/api/products', '200 OK', 'Khởi tạo hệ thống với 4 lô thực phẩm mẫu trong SQLite');
+      setDoorOpen(true); // Open door slightly at start so user sees 3D items immediately
+      refreshAllUI();
+      runTelegramScheduler();
+      animateThree();
+    };
+  </script>
+</body>
+</html>
